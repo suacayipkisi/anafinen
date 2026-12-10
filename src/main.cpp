@@ -41,7 +41,7 @@ int main() {
   anaf::LOG::core("Initializing ANAFINEN Workspace (C++23)...");
   anaf::LOG::core("{}", anaf::GUI::copyrightNotice);
   anaf::LOG::core("{}", anaf::GUI::shortLegalNotice);
-
+  
   // After the log init, so a missing or broken material file is reported.
   anaf::BRIDGE::GuiCalcBridge& guiCalcBridge = anaf::BRIDGE::buildBridge();
   guiCalcBridge.setStaticInfo();
@@ -49,7 +49,7 @@ int main() {
   guiCalcBridge.loadUserMaterials(anaf::DIRECTORY::getUserConfigDirectory() / "userMaterials.json");
   guiCalcBridge.loadSectionCatalog();
   guiCalcBridge.loadUserSections(anaf::DIRECTORY::getUserConfigDirectory() / "userSections.json");
-
+  
   anaf::GUI::TRUSS_WORKER::configureOpenMPForWorker();
   anaf::LOG::info("OpenMP thread limit set to {} of {} available threads", omp_get_max_threads(), omp_get_num_procs());
   
@@ -65,7 +65,7 @@ int main() {
   }
   
   const int guiStatus = anaf::GUI::initgui();
-
+  
   anaf::LOG::core("Anafinen is closing.");
   anaf::LOG::close();
   return guiStatus == 0 ? 0 : 1;
