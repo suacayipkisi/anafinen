@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace FEM::BEAM {
 
@@ -34,13 +35,20 @@ namespace FEM::BEAM {
     Local   // components along the element's local x / y / z axes
   };
 
-  // Uniform load per unit length over a whole element. It enters the solve as its work
-  // equivalent nodal loads (wL/2 forces, wL^2/12 end moments), and the section forces are
-  // corrected by the same fixed-end values.
+  // Distributed load per unit length over a whole element (N/m): `value` at node 1 and
+  // `endValue` at node 2 (linearly varying along the element). When `endValue` is unset or
+  // equals `value`, the load is uniform; when one end is zero, it is triangular. It enters
+  // the solve as its work-equivalent nodal loads, and section forces and diagrams are exact
+  // along the element.
   struct DistributedLoad {
-    std::uint32_t element{};        // index into MeshData::elements
-    std::array<double, 3> value{};  // N/m
+    std::uint32_t element{};                         // index into MeshData::elements
+    std::array<double, 3> value{};                   // N/m at node 1 (uniform when endValue is unset)
     E_LoadFrame frame{E_LoadFrame::Global};
+    std::optional<std::array<double, 3>> endValue{}; // N/m at node 2; unset = uniform (= value)
+
+    std::array<double, 3> start() const { return value; }
+    std::array<double, 3> end() const { return endValue.value_or(value); }
+    bool isUniform() const { return !endValue.has_value() || *endValue == value; }
   };
 
 } // namespace FEM::BEAM end

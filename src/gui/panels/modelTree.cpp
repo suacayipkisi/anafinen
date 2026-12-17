@@ -287,8 +287,11 @@ namespace anaf::GUI {
       for (std::size_t i = 0; i < mesh->distributedLoads.size(); ++i) {
         const auto& load = mesh->distributedLoads[i];
         ImGui::PushID(static_cast<int>(i + mesh->nodalLoads.size()));
-        const std::string text = std::format("Element {}   q = ({:.3g}, {:.3g}, {:.3g}) N/m {}", load.element, load.value[0], load.value[1],
-                                             load.value[2], load.frame == FEM::BEAM::E_LoadFrame::Local ? "local" : "global");
+        const char* frameLabel = load.frame == FEM::BEAM::E_LoadFrame::Local ? "local" : "global";
+        const std::string text = load.isUniform()
+          ? std::format("Element {}   q = ({:.3g}, {:.3g}, {:.3g}) N/m {}", load.element, load.value[0], load.value[1], load.value[2], frameLabel)
+          : std::format("Element {}   q = ({:.3g}, {:.3g}, {:.3g}) -> ({:.3g}, {:.3g}, {:.3g}) N/m {}", load.element,
+                        load.start()[0], load.start()[1], load.start()[2], load.end()[0], load.end()[1], load.end()[2], frameLabel);
         if (row(ICONS::E_IconId::LoadDistributed, text, selectedElement == load.element)) select(bridge, noSelection, load.element);
         ImGui::PopID();
       }

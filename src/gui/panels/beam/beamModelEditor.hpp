@@ -86,7 +86,9 @@ namespace anaf::GUI {
 
     // Selected element.
     ElementInput m_element;
+    int m_distributedShape{0}; // 0: uniform, 1: triangular (0 -> B), 2: triangular (A -> 0), 3: trapezoidal (A -> B)
     std::array<double, 3> m_distributed{0.0, 0.0, 0.0};
+    std::array<double, 3> m_distributedEnd{0.0, 0.0, 0.0};
     int m_distributedFrame{0}; // FEM::BEAM::E_LoadFrame
 
     // Add Node / Add Element / Assign to All Elements windows.

@@ -116,6 +116,10 @@ namespace FEM::BEAM::LIBRARY {
       void line(const std::uint32_t element, const std::array<double, 3> value, const E_LoadFrame frame = E_LoadFrame::Global) {
         mesh.distributedLoads.push_back({element, value, frame});
       }
+      void line(const std::uint32_t element, const std::array<double, 3> startValue, const std::array<double, 3> endValue,
+                const E_LoadFrame frame = E_LoadFrame::Global) {
+        mesh.distributedLoads.push_back({element, startValue, frame, endValue});
+      }
       void line(const std::vector<std::uint32_t>& elements, const std::array<double, 3> value, const E_LoadFrame frame = E_LoadFrame::Global) {
         for (const auto e : elements) line(e, value, frame);
       }

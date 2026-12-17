@@ -534,8 +534,10 @@ namespace anaf::CLI::HANDLERS {
       });
     }
     if (action == "element") {
-      if (args.size() != 5 && !(args.size() == 6 && (args[5] == "local" || args[5] == "global"))) {
-        return std::unexpected("usage: -load element <elements> <wx> <wy> <wz> [local]");
+      const bool hasFrame = !args.empty() && (args.back() == "local" || args.back() == "global");
+      const std::size_t valueArgs = args.size() - (hasFrame ? 1 : 0);
+      if (valueArgs != 5 && valueArgs != 8) {
+        return std::unexpected("usage: -load element <elements> <wx> <wy> <wz> [<wx2> <wy2> <wz2>] [local|global]");
       }
       if (modelKind(session) != E_ModelKind::Beam) return std::unexpected("line loads need a beam model (truss bars take nodal loads)");
       std::array<double, 3> value{};
@@ -544,11 +546,21 @@ namespace anaf::CLI::HANDLERS {
         if (!number) return std::unexpected(number.error());
         value[i] = *number;
       }
-      const auto frame = args.size() == 6 && args[5] == "local" ? FEM::BEAM::E_LoadFrame::Local : FEM::BEAM::E_LoadFrame::Global;
+      std::optional<std::array<double, 3>> endValue;
+      if (valueArgs == 8) {
+        std::array<double, 3> end{};
+        for (std::size_t i = 0; i < 3; ++i) {
+          const auto number = parseDouble(args[i + 5], "end line load");
+          if (!number) return std::unexpected(number.error());
+          end[i] = *number;
+        }
+        if (end != value) endValue = end;
+      }
+      const auto frame = hasFrame && args.back() == "local" ? FEM::BEAM::E_LoadFrame::Local : FEM::BEAM::E_LoadFrame::Global;
       return editBeam(session, [&](FEM::BEAM::MeshData& mesh) -> CommandResult {
         const auto ids = parseIdList(args[1], mesh.elements.size(), "element");
         if (!ids) return std::unexpected(ids.error());
-        for (const auto id : *ids) mesh.distributedLoads.push_back({.element = id, .value = value, .frame = frame});
+        for (const auto id : *ids) mesh.distributedLoads.push_back({.element = id, .value = value, .frame = frame, .endValue = endValue});
         session.out << std::format("line load on {} element{}\n", ids->size(), ids->size() == 1 ? "" : "s");
         return {};
       });
@@ -565,8 +577,13 @@ namespace anaf::CLI::HANDLERS {
           session.out << std::format("node {:>6}  F {} N  M {} N m\n", l.node, OUTPUT::vector3(l.force), OUTPUT::vector3(l.moment));
         }
         for (const auto& l : mesh.distributedLoads) {
-          session.out << std::format("element {:>3}  w {} N/m ({})\n", l.element, OUTPUT::vector3(l.value),
-                                     l.frame == FEM::BEAM::E_LoadFrame::Local ? "local" : "global");
+          const char* frameLabel = l.frame == FEM::BEAM::E_LoadFrame::Local ? "local" : "global";
+          if (l.isUniform()) {
+            session.out << std::format("element {:>3}  w {} N/m ({})\n", l.element, OUTPUT::vector3(l.value), frameLabel);
+          } else {
+            session.out << std::format("element {:>3}  w {} -> {} N/m ({})\n", l.element, OUTPUT::vector3(l.start()),
+                                       OUTPUT::vector3(l.end()), frameLabel);
+          }
         }
         count = mesh.nodalLoads.size() + mesh.distributedLoads.size();
         session.out << std::format("self weight: gravity {} m/s^2\n", OUTPUT::vector3(mesh.gravity));

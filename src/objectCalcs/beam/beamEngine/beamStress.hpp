@@ -23,6 +23,7 @@
 // Mz (where the shear force changes sign under a distributed load, e.g. mid span) and
 // `samples` evenly spaced points in between.
 
+#include <beam/beamEngine/beamSolver/deformationUnderConstForce.hpp>
 #include <beam/beamProperties/element.hpp>
 #include <beam/beamSection/beamSection.hpp>
 
@@ -31,11 +32,11 @@
 
 namespace FEM::BEAM {
 
-  // localLoad is the element's total uniform load in local axes (elementLocalLoads()).
+  // localLoad is the element's total distributed load in local axes (elementLocalLoads()).
   // Returns available = false for a GeneralSection.
   BeamStress elementStress(
     const BeamElement& element,
-    const Eigen::Vector3d& localLoad,
+    const ElementLocalLoad& localLoad,
     double length,
     const SectionShape& shape,
     double yieldStrength,

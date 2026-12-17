@@ -238,18 +238,36 @@ namespace FEM::BEAM {
     return k;
   }
 
-  Eigen::Matrix<double, 12, 1> equivalentNodalLoads(const Eigen::Vector3d& localLoad, const double length) {
-    const double half = 0.5 * length;
-    const double moment = length * length / 12.0;
+  Eigen::Matrix<double, 12, 1> equivalentNodalLoads(
+    const ElementLocalLoad& localLoad,
+    const double length,
+    const double phiY,
+    const double phiZ
+  ) {
+    const Eigen::Vector3d& q1 = localLoad.start;
+    const Eigen::Vector3d& q2 = localLoad.end;
     Eigen::Matrix<double, 12, 1> f = Eigen::Matrix<double, 12, 1>::Zero();
-    for (Eigen::Index axis = 0; axis < 3; ++axis) {
-      f[axis] = localLoad[axis] * half;
-      f[6 + axis] = localLoad[axis] * half;
-    }
-    f[5] = localLoad[1] * moment;   // rz1
-    f[11] = -localLoad[1] * moment; // rz2
-    f[4] = -localLoad[2] * moment;  // ry1 (ry = -dw/dx)
-    f[10] = localLoad[2] * moment;  // ry2
+
+    // Axial (linear shape functions): L/6 (2 q1 + q2) at node 1, L/6 (q1 + 2 q2) at node 2.
+    const double axialScale = length / 6.0;
+    f[0] = axialScale * (2.0 * q1[0] + q2[0]);
+    f[6] = axialScale * (q1[0] + 2.0 * q2[0]);
+
+    // Bending in x-y plane {v1, rz1, v2, rz2}, rz = +dv/dx.
+    const double dy = 1.0 / (60.0 * (1.0 + phiY));
+    const double momentY = 0.5 * length * length * dy;
+    f[1] = length * dy * ((21.0 + 20.0 * phiY) * q1[1] + (9.0 + 10.0 * phiY) * q2[1]);
+    f[7] = length * dy * ((9.0 + 10.0 * phiY) * q1[1] + (21.0 + 20.0 * phiY) * q2[1]);
+    f[5] = momentY * ((6.0 + 5.0 * phiY) * q1[1] + (4.0 + 5.0 * phiY) * q2[1]);
+    f[11] = -momentY * ((4.0 + 5.0 * phiY) * q1[1] + (6.0 + 5.0 * phiY) * q2[1]);
+
+    // Bending in x-z plane {w1, ry1, w2, ry2}, ry = -dw/dx.
+    const double dz = 1.0 / (60.0 * (1.0 + phiZ));
+    const double momentZ = 0.5 * length * length * dz;
+    f[2] = length * dz * ((21.0 + 20.0 * phiZ) * q1[2] + (9.0 + 10.0 * phiZ) * q2[2]);
+    f[8] = length * dz * ((9.0 + 10.0 * phiZ) * q1[2] + (21.0 + 20.0 * phiZ) * q2[2]);
+    f[4] = -momentZ * ((6.0 + 5.0 * phiZ) * q1[2] + (4.0 + 5.0 * phiZ) * q2[2]);
+    f[10] = momentZ * ((4.0 + 5.0 * phiZ) * q1[2] + (6.0 + 5.0 * phiZ) * q2[2]);
     return f;
   }
 
@@ -301,7 +319,7 @@ namespace FEM::BEAM {
     return properties;
   }
 
-  std::vector<Eigen::Vector3d> elementLocalLoads(
+  std::vector<ElementLocalLoad> elementLocalLoads(
     const std::span<const Node> nodes,
     const std::span<const BeamElement> elements,
     const std::span<const SectionProperties> properties,
@@ -310,23 +328,36 @@ namespace FEM::BEAM {
     const std::span<const anaf::MATERIAL::Material> materials
   ) {
     std::vector<Eigen::Matrix3d> axes(elements.size());
-    std::vector<Eigen::Vector3d> loads(elements.size(), Eigen::Vector3d::Zero());
+    std::vector<ElementLocalLoad> loads(elements.size());
     const Eigen::Vector3d g(gravity[0], gravity[1], gravity[2]);
     for (std::size_t index = 0; index < elements.size(); ++index) {
       const auto& element = elements[index];
       axes[index] = localAxes(nodes[element.node1].getLocation(), nodes[element.node2].getLocation(), element.orientation);
       const double massPerLength = materials[element.materialID].getDensity() * properties[index].area;
-      if (massPerLength != 0.0) loads[index] = axes[index] * (massPerLength * g);
+      if (massPerLength != 0.0) {
+        const Eigen::Vector3d selfWeight = axes[index] * (massPerLength * g);
+        loads[index].start = selfWeight;
+        loads[index].end = selfWeight;
+      }
     }
     // Several loads may act on one element, so they are added serially.
     for (const auto& load : distributedLoads) {
-      const Eigen::Vector3d value(load.value[0], load.value[1], load.value[2]);
-      loads[load.element] += load.frame == E_LoadFrame::Local ? value : Eigen::Vector3d(axes[load.element] * value);
+      const auto startArr = load.start();
+      const auto endArr = load.end();
+      const Eigen::Vector3d v1(startArr[0], startArr[1], startArr[2]);
+      const Eigen::Vector3d v2(endArr[0], endArr[1], endArr[2]);
+      if (load.frame == E_LoadFrame::Local) {
+        loads[load.element].start += v1;
+        loads[load.element].end += v2;
+      } else {
+        loads[load.element].start += axes[load.element] * v1;
+        loads[load.element].end += axes[load.element] * v2;
+      }
     }
     return loads;
   }
 
-  Eigen::Vector3d elementLocalLoad(
+  ElementLocalLoad elementLocalLoad(
     const std::span<const Node> nodes,
     const std::span<const BeamElement> elements,
     const std::size_t element,
@@ -337,14 +368,27 @@ namespace FEM::BEAM {
   ) {
     const auto& beam = elements[element];
     const Eigen::Matrix3d axes = localAxes(nodes[beam.node1].getLocation(), nodes[beam.node2].getLocation(), beam.orientation);
-    Eigen::Vector3d load = Eigen::Vector3d::Zero();
+    ElementLocalLoad load;
     const double massPerLength = materials[beam.materialID].getDensity() * properties.area;
-    if (massPerLength != 0.0) load = axes * (massPerLength * Eigen::Vector3d(gravity[0], gravity[1], gravity[2]));
+    if (massPerLength != 0.0) {
+      const Eigen::Vector3d selfWeight = axes * (massPerLength * Eigen::Vector3d(gravity[0], gravity[1], gravity[2]));
+      load.start = selfWeight;
+      load.end = selfWeight;
+    }
     // Same order as elementLocalLoads(): self weight first, then the loads in list order.
     for (const auto& distributed : distributedLoads) {
       if (distributed.element != element) continue;
-      const Eigen::Vector3d value(distributed.value[0], distributed.value[1], distributed.value[2]);
-      load += distributed.frame == E_LoadFrame::Local ? value : Eigen::Vector3d(axes * value);
+      const auto startArr = distributed.start();
+      const auto endArr = distributed.end();
+      const Eigen::Vector3d v1(startArr[0], startArr[1], startArr[2]);
+      const Eigen::Vector3d v2(endArr[0], endArr[1], endArr[2]);
+      if (distributed.frame == E_LoadFrame::Local) {
+        load.start += v1;
+        load.end += v2;
+      } else {
+        load.start += axes * v1;
+        load.end += axes * v2;
+      }
     }
     return load;
   }
@@ -373,6 +417,12 @@ namespace FEM::BEAM {
       const double dz = end[2] - start[2];
       frame.length = std::sqrt(dx * dx + dy * dy + dz * dz);
       const auto& material = materials[element.materialID];
+      const bool timoshenko = element.formulation == E_Formulation::Timoshenko;
+      const double L2 = frame.length * frame.length;
+      frame.phiY = timoshenko ? 12.0 * material.getElasticityModulus() * m_properties[index].secondMomentZ
+                                  / (material.getShearModulus() * m_properties[index].shearAreaY * L2) : 0.0;
+      frame.phiZ = timoshenko ? 12.0 * material.getElasticityModulus() * m_properties[index].secondMomentY
+                                  / (material.getShearModulus() * m_properties[index].shearAreaZ * L2) : 0.0;
       frame.localStiffness = localStiffness(
         material.getElasticityModulus(), material.getShearModulus(), m_properties[index], element.formulation, frame.length
       );
@@ -419,7 +469,7 @@ namespace FEM::BEAM {
     for (long long index = 0; index < elementCount; ++index) {
       const auto& element = m_elements[index];
       auto& frame = m_frames[index];
-      frame.fixedEndLoads = equivalentNodalLoads(localLoads[index], frame.length);
+      frame.fixedEndLoads = equivalentNodalLoads(localLoads[index], frame.length, frame.phiY, frame.phiZ);
       if (element.endReleases != 0 && !frame.fixedEndLoads.isZero(0.0)) {
         // The condensed load needs the uncondensed stiffness (regular: checked in buildElements()).
         const auto& material = materials[element.materialID];

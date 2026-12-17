@@ -45,6 +45,8 @@ namespace FEM::BEAM::ADAPTER {
       anaf::IO::Attribute::sectionDimension4, anaf::IO::Attribute::sectionDimension5};
     constexpr std::array<const char*, 3> globalLoadAttributes{anaf::IO::Attribute::uniformLoadGlobalX, anaf::IO::Attribute::uniformLoadGlobalY, anaf::IO::Attribute::uniformLoadGlobalZ};
     constexpr std::array<const char*, 3> localLoadAttributes{anaf::IO::Attribute::uniformLoadLocalX, anaf::IO::Attribute::uniformLoadLocalY, anaf::IO::Attribute::uniformLoadLocalZ};
+    constexpr std::array<const char*, 3> globalEndLoadAttributes{anaf::IO::Attribute::uniformLoadEndGlobalX, anaf::IO::Attribute::uniformLoadEndGlobalY, anaf::IO::Attribute::uniformLoadEndGlobalZ};
+    constexpr std::array<const char*, 3> localEndLoadAttributes{anaf::IO::Attribute::uniformLoadEndLocalX, anaf::IO::Attribute::uniformLoadEndLocalY, anaf::IO::Attribute::uniformLoadEndLocalZ};
 
     std::array<double, 5> dimensionsOf(const SectionShape& shape) {
       return std::visit(Overloaded{
@@ -127,10 +129,12 @@ namespace FEM::BEAM::ADAPTER {
     std::vector<double> material(count), area(count), iy(count), iz(count), torsion(count), asy(count), asz(count), formulation(count), shape(count),
       releases(count);
     std::array<std::vector<double>, 5> dimensions;
-    std::array<std::vector<double>, 3> loadGlobal, loadLocal;
+    std::array<std::vector<double>, 3> loadGlobal, loadLocal, loadEndGlobal, loadEndLocal;
     for (auto& v : dimensions) v.assign(count, 0.0);
     for (auto& v : loadGlobal) v.assign(count, 0.0);
     for (auto& v : loadLocal) v.assign(count, 0.0);
+    for (auto& v : loadEndGlobal) v.assign(count, 0.0);
+    for (auto& v : loadEndLocal) v.assign(count, 0.0);
     std::map<std::uint32_t, std::vector<std::uint32_t>> byMaterial, bySection;
     model.beamOrientation.reserve(count);
 
@@ -164,8 +168,14 @@ namespace FEM::BEAM::ADAPTER {
     }
     for (const auto& load : mesh.distributedLoads) {
       if (load.element >= count) continue;
-      auto& target = load.frame == E_LoadFrame::Local ? loadLocal : loadGlobal;
-      for (std::size_t axis = 0; axis < 3; ++axis) target[axis][load.element] += load.value[axis];
+      auto& startTarget = load.frame == E_LoadFrame::Local ? loadLocal : loadGlobal;
+      auto& endTarget = load.frame == E_LoadFrame::Local ? loadEndLocal : loadEndGlobal;
+      const auto start = load.start();
+      const auto end = load.end();
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        startTarget[axis][load.element] += start[axis];
+        endTarget[axis][load.element] += end[axis];
+      }
     }
 
     auto& attributes = model.elementAttributes;
@@ -180,9 +190,13 @@ namespace FEM::BEAM::ADAPTER {
     attributes[anaf::IO::Attribute::sectionShape] = std::move(shape);
     if (std::ranges::any_of(releases, [](const double v) { return v != 0.0; })) attributes[anaf::IO::Attribute::endReleases] = std::move(releases);
     for (std::size_t k = 0; k < 5; ++k) attributes[dimensionAttributes[k]] = std::move(dimensions[k]);
+    const bool varyingGlobal = loadEndGlobal != loadGlobal;
+    const bool varyingLocal = loadEndLocal != loadLocal;
     for (std::size_t axis = 0; axis < 3; ++axis) {
       attributes[globalLoadAttributes[axis]] = std::move(loadGlobal[axis]);
       attributes[localLoadAttributes[axis]] = std::move(loadLocal[axis]);
+      if (varyingGlobal) attributes[globalEndLoadAttributes[axis]] = std::move(loadEndGlobal[axis]);
+      if (varyingLocal) attributes[localEndLoadAttributes[axis]] = std::move(loadEndLocal[axis]);
     }
 
     const auto addSet = [&](std::string name, std::vector<std::uint32_t> members) {
@@ -269,10 +283,12 @@ namespace FEM::BEAM::ADAPTER {
       attribute(anaf::IO::Attribute::crossSectionArea), attribute(anaf::IO::Attribute::secondMomentY), attribute(anaf::IO::Attribute::secondMomentZ),
       attribute(anaf::IO::Attribute::torsionConstant), attribute(anaf::IO::Attribute::shearAreaY), attribute(anaf::IO::Attribute::shearAreaZ)};
     // Looked up once, not per element.
-    std::array<const std::vector<double>*, 3> globalLoads{}, localLoads{};
+    std::array<const std::vector<double>*, 3> globalLoads{}, localLoads{}, globalEndLoads{}, localEndLoads{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
       globalLoads[axis] = attribute(globalLoadAttributes[axis]);
       localLoads[axis] = attribute(localLoadAttributes[axis]);
+      globalEndLoads[axis] = attribute(globalEndLoadAttributes[axis]);
+      localEndLoads[axis] = attribute(localEndLoadAttributes[axis]);
     }
     std::array<const std::vector<double>*, 5> dimensions{};
     for (std::size_t k = 0; k < 5; ++k) dimensions[k] = attribute(dimensionAttributes[k]);
@@ -378,14 +394,22 @@ namespace FEM::BEAM::ADAPTER {
         }
 
         beamOfGlobal[global] = static_cast<std::uint32_t>(mesh.elements.size());
-        std::array<double, 3> qGlobal{}, qLocal{};
+        std::array<double, 3> qGlobal{}, qLocal{}, qGlobalEnd{}, qLocalEnd{};
         for (std::size_t axis = 0; axis < 3; ++axis) {
           qGlobal[axis] = value(globalLoads[axis], global);
           qLocal[axis] = value(localLoads[axis], global);
+          qGlobalEnd[axis] = globalEndLoads[axis] ? (*globalEndLoads[axis])[global] : qGlobal[axis];
+          qLocalEnd[axis] = localEndLoads[axis] ? (*localEndLoads[axis])[global] : qLocal[axis];
         }
         const auto index = static_cast<std::uint32_t>(mesh.elements.size());
-        if (qGlobal != std::array<double, 3>{}) mesh.distributedLoads.push_back({index, qGlobal, E_LoadFrame::Global});
-        if (qLocal != std::array<double, 3>{}) mesh.distributedLoads.push_back({index, qLocal, E_LoadFrame::Local});
+        if (qGlobal != std::array<double, 3>{} || qGlobalEnd != std::array<double, 3>{}) {
+          if (qGlobalEnd == qGlobal) mesh.distributedLoads.push_back({index, qGlobal, E_LoadFrame::Global});
+          else mesh.distributedLoads.push_back({index, qGlobal, E_LoadFrame::Global, qGlobalEnd});
+        }
+        if (qLocal != std::array<double, 3>{} || qLocalEnd != std::array<double, 3>{}) {
+          if (qLocalEnd == qLocal) mesh.distributedLoads.push_back({index, qLocal, E_LoadFrame::Local});
+          else mesh.distributedLoads.push_back({index, qLocal, E_LoadFrame::Local, qLocalEnd});
+        }
         mesh.elements.push_back(element);
       }
     }

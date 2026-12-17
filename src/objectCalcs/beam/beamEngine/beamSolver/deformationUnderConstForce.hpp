@@ -47,9 +47,32 @@ namespace FEM::BEAM {
   // bending plane; phi = 0 gives Euler-Bernoulli exactly, and there is no shear locking.
   Eigen::Matrix<double, 12, 12> localStiffness(double E, double G, const SectionProperties& section, E_Formulation formulation, double length);
 
-  // Work equivalent nodal loads of a uniform load q (local axes, N/m) over the element. The
-  // same for both formulations: the Timoshenko shape functions integrate to wL/2 and wL^2/12.
-  Eigen::Matrix<double, 12, 1> equivalentNodalLoads(const Eigen::Vector3d& localLoad, double length);
+  // Total linearly varying distributed load on one element in its local axes (N/m):
+  // q(x) = start + (end - start) * (x / L), x in [0, L]. Uniform loads have start == end.
+  struct ElementLocalLoad {
+    Eigen::Vector3d start{Eigen::Vector3d::Zero()}; // at node 1 (x = 0), N/m
+    Eigen::Vector3d end{Eigen::Vector3d::Zero()};   // at node 2 (x = L), N/m
+
+    ElementLocalLoad() = default;
+    template <typename Derived>
+    ElementLocalLoad(const Eigen::MatrixBase<Derived>& uniform) : start(uniform), end(uniform) {}
+    ElementLocalLoad(const Eigen::Vector3d& atStart, const Eigen::Vector3d& atEnd) : start(atStart), end(atEnd) {}
+
+    Eigen::Vector3d at(const double xi) const { return start + (end - start) * xi; }
+    bool isZero() const { return start.isZero(0.0) && end.isZero(0.0); }
+    bool isUniform() const { return start == end; }
+  };
+
+  // Work-equivalent nodal loads of a linearly varying load q(x) (local axes, N/m) over the
+  // element. phiY and phiZ are the Timoshenko shear flexibility ratios 12 E I / (G As L^2)
+  // (0 for Euler-Bernoulli). For a uniform load (start == end) phi cancels out and this gives
+  // wL/2 forces and wL^2/12 end moments.
+  Eigen::Matrix<double, 12, 1> equivalentNodalLoads(
+    const ElementLocalLoad& localLoad,
+    double length,
+    double phiY = 0.0,
+    double phiZ = 0.0
+  );
 
   // Static condensation of end releases (RELEASE bits). With the end forces p of the nodes,
   // k u = p + f0 and p_r = 0 on the released DOFs r give
@@ -73,11 +96,11 @@ namespace FEM::BEAM {
     std::span<const anaf::MATERIAL::Material> materials
   );
 
-  // Total uniform load on every element in its local axes (N/m): the distributed loads on it
-  // plus self weight (density * area * gravity). properties[e] belongs to elements[e]. Throws
-  // std::invalid_argument for an element whose local axes cannot be built. Indices must be
-  // valid (checked by solveStatic).
-  std::vector<Eigen::Vector3d> elementLocalLoads(
+  // Total linearly varying load on every element in its local axes (N/m): the distributed
+  // loads on it plus self weight (density * area * gravity). properties[e] belongs to
+  // elements[e]. Throws std::invalid_argument for an element whose local axes cannot be built.
+  // Indices must be valid (checked by solveStatic).
+  std::vector<ElementLocalLoad> elementLocalLoads(
     std::span<const Node> nodes,
     std::span<const BeamElement> elements,
     std::span<const SectionProperties> properties,
@@ -88,7 +111,7 @@ namespace FEM::BEAM {
 
   // The same for one element (a diagram, the CLI -diagram command) without building the list
   // of every element: its self weight plus the distributed loads that name it.
-  Eigen::Vector3d elementLocalLoad(
+  ElementLocalLoad elementLocalLoad(
     std::span<const Node> nodes,
     std::span<const BeamElement> elements,
     std::size_t element,
@@ -105,12 +128,14 @@ namespace FEM::BEAM {
   private:
     struct ElementFrame {
       double length{};
+      double phiY{};
+      double phiZ{};
       // Zero-initialized: m_frames.assign() copies a default frame, and GCC 14 warns
       // (-Wmaybe-uninitialized) about copying uninitialized Eigen storage.
       Eigen::Matrix3d axes{Eigen::Matrix3d::Zero()};       // rows: local x, y, z
       Eigen::Matrix<double, 12, 12> localStiffness{Eigen::Matrix<double, 12, 12>::Zero()};           // k
       Eigen::Matrix<double, 12, 12> globalStiffness{Eigen::Matrix<double, 12, 12>::Zero()};          // T^T k T
-      Eigen::Matrix<double, 12, 1> fixedEndLoads{Eigen::Matrix<double, 12, 1>::Zero()};            // local equivalent nodal loads of the element's total uniform load
+      Eigen::Matrix<double, 12, 1> fixedEndLoads{Eigen::Matrix<double, 12, 1>::Zero()};            // local equivalent nodal loads of the element's total distributed load
     };
 
     // DOF slots of one node: columns 0..motion-1 and 3..3+rotation-1 of basis (6-component
@@ -125,7 +150,7 @@ namespace FEM::BEAM {
     std::span<BeamElement> m_elements;
     std::span<const SectionProperties> m_properties; // one per element
     std::vector<ElementFrame> m_frames;
-    std::vector<Eigen::Vector3d> m_localLoads; // per element, from applyLoads() (stresses reuse it)
+    std::vector<ElementLocalLoad> m_localLoads; // per element, from applyLoads() (stresses reuse it)
     std::vector<double> m_force; // 6 per node, global: fx fy fz mx my mz
     std::vector<NodeDofs> m_nodeDofs;
     std::size_t m_heldFreeDirections{};
@@ -163,9 +188,9 @@ namespace FEM::BEAM {
     // load acts along it: then the model is a mechanism and this fails.
     std::expected<void, std::string> buildNodeDofs();
     inline std::size_t getHeldFreeDirections() const {return m_heldFreeDirections;}
-    // Element lengths (buildElements()) and total local uniform loads (applyLoads()).
+    // Element lengths (buildElements()) and total local distributed loads (applyLoads()).
     inline double getLength(const std::size_t element) const {return m_frames[element].length;}
-    inline const std::vector<Eigen::Vector3d>& getLocalLoads() const {return m_localLoads;}
+    inline const std::vector<ElementLocalLoad>& getLocalLoads() const {return m_localLoads;}
 
     // An error (a mechanism names a node and its free direction) when the solve failed or was
     // stopped; displacements and rotations are then zero.

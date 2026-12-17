@@ -756,7 +756,7 @@ namespace anaf::GUI {
 
     // The exact displacement field along each element (beamDiagrams), when there are results.
     bool sampled = mesh.hasResults;
-    std::vector<Eigen::Vector3d> loads;
+    std::vector<FEM::BEAM::ElementLocalLoad> loads;
     if (sampled) {
       try {
         const auto properties = FEM::BEAM::elementSectionProperties(mesh.elements, sections, materials);
@@ -998,26 +998,37 @@ namespace anaf::GUI {
           addArrow(*m_renderer, base, tip - dir * (arrow * 0.12f), momentColor, momentGlow, arrow * 0.12f, arrow * 0.05f);
         }
       }
-      // Uniform loads: arrows pointing at the element, tails joined.
+      // Distributed loads: arrows pointing at the element (scaled linearly from node 1 to
+      // node 2), tails joined.
       const float small = arrow * 0.45f;
       for (const auto& load : mesh.distributedLoads) {
         if (load.element >= m_beamElements.size() || m_beamElements[load.element].stations.size() < 2) continue;
         const auto& draw = m_beamElements[load.element];
-        glm::vec3 direction = toVec(load.value);
-        if (load.frame == FEM::BEAM::E_LoadFrame::Local) {
-          const glm::vec3 axisX = glm::normalize(draw.stations.back() - draw.stations.front());
-          direction = axisX * direction.x + draw.axisY * direction.y + draw.axisZ * direction.z;
-        }
-        if (glm::length(direction) < 1e-12f) continue;
-        direction = glm::normalize(direction);
+        const auto toGlobal = [&](const std::array<double, 3>& value) {
+          glm::vec3 v = toVec(value);
+          if (load.frame == FEM::BEAM::E_LoadFrame::Local) {
+            const glm::vec3 axisX = glm::normalize(draw.stations.back() - draw.stations.front());
+            v = axisX * v.x + draw.axisY * v.y + draw.axisZ * v.z;
+          }
+          return v;
+        };
+        const glm::vec3 q1 = toGlobal(load.start());
+        const glm::vec3 q2 = toGlobal(load.end());
+        const float peak = std::max(glm::length(q1), glm::length(q2));
+        if (peak < 1e-12f) continue;
         glm::vec3 previousTail{};
         constexpr int arrows = 5;
         for (int k = 0; k < arrows; ++k) {
           const float t = static_cast<float>(k) / static_cast<float>(arrows - 1);
           const auto stationIndex = static_cast<std::size_t>(std::lround(t * static_cast<float>(draw.stations.size() - 1)));
           const glm::vec3 at = draw.stations[stationIndex];
-          const glm::vec3 tail = at - direction * small;
-          addArrow(*m_renderer, tail, at, lineLoadColor, lineLoadGlow, small * 0.2f, small * 0.08f);
+          const glm::vec3 q = glm::mix(q1, q2, t);
+          const float magnitude = glm::length(q);
+          const float length = small * (magnitude / peak);
+          const glm::vec3 tail = length > 1e-6f ? at - (q / magnitude) * length : at;
+          if (length > small * 0.05f) {
+            addArrow(*m_renderer, tail, at, lineLoadColor, lineLoadGlow, std::min(length * 0.35f, small * 0.2f), small * 0.08f);
+          }
           if (k > 0) m_renderer->addLine(previousTail, tail, lineLoadColor, -1);
           previousTail = tail;
         }

@@ -58,6 +58,7 @@ namespace anaf::GUI {
 
     constexpr std::array<const char*, 2> formulations{"Euler-Bernoulli", "Timoshenko"};
     constexpr std::array<const char*, 2> loadFrames{"Global axes", "Local axes"};
+    constexpr std::array<const char*, 4> loadShapes{"Uniform", "Triangular (0 -> B)", "Triangular (A -> 0)", "Trapezoidal (A -> B)"};
     constexpr auto standardGravity = CONSTANTS::g_gravity;
 
     // End release presets of the combo; Custom shows the 12 check boxes.
@@ -66,9 +67,11 @@ namespace anaf::GUI {
       unsigned int bits;
     };
     constexpr std::array<ReleasePreset, 4> releasePresets{{{"None (rigid)", 0U},
-                                                            {"Hinge at A", FEM::BEAM::RELEASE::hinge},
-                                                            {"Hinge at B", FEM::BEAM::RELEASE::atNode2(FEM::BEAM::RELEASE::hinge)},
-                                                            {"Pinned both ends", FEM::BEAM::RELEASE::hinge | FEM::BEAM::RELEASE::atNode2(FEM::BEAM::RELEASE::hinge)}}};
+      {"Hinge at A", FEM::BEAM::RELEASE::hinge},
+      {"Hinge at B", FEM::BEAM::RELEASE::atNode2(FEM::BEAM::RELEASE::hinge)},
+      {"Pinned both ends", FEM::BEAM::RELEASE::hinge | FEM::BEAM::RELEASE::atNode2(FEM::BEAM::RELEASE::hinge)}}
+    };
+    
     constexpr const char* releaseRules =
       "A released force is zero at that element end; the end moves on its own in that direction (local axes).\n"
       "My + Mz = a bending hinge (pin), torsion still carried. Release only one side of a joint: when every\n"
@@ -185,7 +188,9 @@ namespace anaf::GUI {
     m_loadedNode = noSelection;
     m_loadedElement = noSelection;
     m_element = ElementInput{};
+    m_distributedShape = 0;
     m_distributed = {0.0, 0.0, 0.0};
+    m_distributedEnd = {0.0, 0.0, 0.0};
     m_distributedFrame = 0;
     m_newNode = {0.0, 0.0, 0.0};
     m_newNodeA = 0;
@@ -723,11 +728,28 @@ namespace anaf::GUI {
           for (const auto& load : mesh->distributedLoads) {
             if (load.element != element) continue;
             ++onElement;
-            PROPERTY::value(std::format("q{}  ({})", onElement, load.frame == FEM::BEAM::E_LoadFrame::Local ? "local" : "global").c_str(),
-                            std::format("{:.4g}, {:.4g}, {:.4g}", load.value[0], load.value[1], load.value[2]), "N/m");
+            const char* frameLabel = load.frame == FEM::BEAM::E_LoadFrame::Local ? "local" : "global";
+            if (load.isUniform()) {
+              PROPERTY::value(std::format("q{}  ({})", onElement, frameLabel).c_str(),
+                              std::format("{:.4g}, {:.4g}, {:.4g}", load.value[0], load.value[1], load.value[2]), "N/m");
+            } else {
+              const auto start = load.start();
+              const auto end = load.end();
+              PROPERTY::value(std::format("q{}  ({})", onElement, frameLabel).c_str(),
+                              std::format("({:.3g}, {:.3g}, {:.3g}) -> ({:.3g}, {:.3g}, {:.3g})",
+                                          start[0], start[1], start[2], end[0], end[1], end[2]), "N/m");
+            }
           }
           if (onElement == 0) PROPERTY::value("On element", "none");
-          PROPERTY::inputVector3("New load q", m_distributed.data(), "N/m");
+          PROPERTY::row("Profile");
+          ImGui::Combo("##q_shape", &m_distributedShape, loadShapes.data(), static_cast<int>(loadShapes.size()));
+          if (m_distributedShape == 3) {
+            PROPERTY::inputVector3("Start qA", m_distributed.data(), "N/m");
+            PROPERTY::inputVector3("End qB", m_distributedEnd.data(), "N/m");
+          } else {
+            const char* label = m_distributedShape == 0 ? "New load q" : (m_distributedShape == 1 ? "Peak at B" : "Peak at A");
+            PROPERTY::inputVector3(label, m_distributed.data(), "N/m");
+          }
           PROPERTY::row("Axes");
           ImGui::Combo("##q_frame", &m_distributedFrame, loadFrames.data(), static_cast<int>(loadFrames.size()));
         }
@@ -735,14 +757,25 @@ namespace anaf::GUI {
       }
       if (loadOpen) {
         if (ICONS::iconTextButton(ICONS::E_IconId::LoadDistributed, "Add Load", ImVec2(LAYOUT::splitWidth(2), 0.0f))) {
-          if (m_distributed == std::array<double, 3>{}) {
+          constexpr std::array<double, 3> zero{};
+          std::array<double, 3> start = m_distributed;
+          std::optional<std::array<double, 3>> end;
+          if (m_distributedShape == 1) {
+            start = zero;
+            end = m_distributed;
+          } else if (m_distributedShape == 2) {
+            end = zero;
+          } else if (m_distributedShape == 3 && m_distributedEnd != m_distributed) {
+            end = m_distributedEnd;
+          }
+          if (start == zero && end.value_or(start) == zero) {
             setStatus("Enter a non-zero load", true);
           } else if (editModel(bridge, [&](FEM::BEAM::MeshData& edited) {
                        if (element >= edited.elements.size()) return false;
-                       edited.distributedLoads.push_back({element, m_distributed, static_cast<FEM::BEAM::E_LoadFrame>(m_distributedFrame)});
+                       edited.distributedLoads.push_back({element, start, static_cast<FEM::BEAM::E_LoadFrame>(m_distributedFrame), end});
                        return true;
                      })) {
-            setStatus(std::format("Uniform load added to element {}", element), false);
+            setStatus(std::format("Distributed load added to element {}", element), false);
           }
         }
         ImGui::SameLine();
@@ -752,7 +785,7 @@ namespace anaf::GUI {
                 std::erase_if(edited.distributedLoads, [&](const FEM::BEAM::DistributedLoad& load) { return load.element == element; });
                 return true;
               })) {
-            setStatus(std::format("Uniform loads of element {} removed", element), false);
+            setStatus(std::format("Distributed loads of element {} removed", element), false);
           }
         }
         ImGui::EndDisabled();

@@ -47,7 +47,7 @@ namespace FEM::BEAM {
 
   // Linear static solve of a beam model: Euler-Bernoulli and Timoshenko elements (chosen per
   // element), supports as allowed motion / rotation bases (inclined ones included), nodal
-  // forces and moments, uniform distributed loads, self weight and end releases (hinges, by
+  // forces and moments, uniform and linearly varying distributed loads, self weight and end releases (hinges, by
   // static condensation; a node direction released at every element end there is held when
   // unloaded). materials and sections are the lists the elements' materialID and sectionID
   // values index into (E, G, density and Poisson's ratio are used; the section properties come

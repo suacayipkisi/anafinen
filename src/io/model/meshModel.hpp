@@ -193,14 +193,22 @@ namespace anaf::IO {
     inline constexpr const char* sectionDimension3 = "SectionDimension3";
     inline constexpr const char* sectionDimension4 = "SectionDimension4";
     inline constexpr const char* sectionDimension5 = "SectionDimension5";
-    // Uniform line load over a beam element, N/m: sum of the loads given in global axes and sum
-    // of those given in the element's local axes (see beamOrientation).
+    // Distributed line load over a beam element, N/m: sum of the loads given in global axes
+    // and sum of those given in the element's local axes (see beamOrientation). The base
+    // attributes hold the node 1 (start) intensity, and when the matching *End* attributes are
+    // absent the load is uniform; when present they hold the node 2 (end) intensity.
     inline constexpr const char* uniformLoadGlobalX = "UniformLoadGlobalX";
     inline constexpr const char* uniformLoadGlobalY = "UniformLoadGlobalY";
     inline constexpr const char* uniformLoadGlobalZ = "UniformLoadGlobalZ";
     inline constexpr const char* uniformLoadLocalX = "UniformLoadLocalX";
     inline constexpr const char* uniformLoadLocalY = "UniformLoadLocalY";
     inline constexpr const char* uniformLoadLocalZ = "UniformLoadLocalZ";
+    inline constexpr const char* uniformLoadEndGlobalX = "UniformLoadEndGlobalX";
+    inline constexpr const char* uniformLoadEndGlobalY = "UniformLoadEndGlobalY";
+    inline constexpr const char* uniformLoadEndGlobalZ = "UniformLoadEndGlobalZ";
+    inline constexpr const char* uniformLoadEndLocalX = "UniformLoadEndLocalX";
+    inline constexpr const char* uniformLoadEndLocalY = "UniformLoadEndLocalY";
+    inline constexpr const char* uniformLoadEndLocalZ = "UniformLoadEndLocalZ";
     // Beam end releases (hinges) as a bit set stored in a double (0..4095): bit k frees local
     // DOF k {ux, uy, uz, rx, ry, rz} of node 1 (k = 0..5) or node 2 (k = 6..11), i.e. the section
     // force {N, Vy, Vz, T, My, Mz} at that end is zero. Missing / 0 = rigidly connected. A
